@@ -150,8 +150,12 @@ Describe 'Outlook CLI' {
     BeforeEach {
         $script:outlook = Get-FakeOutlook
         $fakeOutlook = $script:outlook
-        $mock = { $fakeOutlook }.GetNewClosure()
-        Mock New-Object -ParameterFilter { $ComObject -eq 'Outlook.Application' } -MockWith $mock
+        $mock = {
+            param($ComObject)
+            if ($ComObject -cne 'Outlook.Application') { throw 'Unexpected object creation in test.' }
+            $fakeOutlook
+        }.GetNewClosure()
+        Mock New-Object -MockWith $mock
     }
 
     It 'shows command help without opening Outlook' {
@@ -271,7 +275,10 @@ Describe 'Outlook CLI' {
 
     It 'reads and reports UTF-8 input correctly across a native process pipe' {
         $key = [string]::Concat([char]0x65e5, [char]0x672c, [char]0x8a9e)
-        $request = ConvertTo-Json -InputObject @{ to = @('one@example.com'); subject = $key; body = $key; $key = $true } -Compress
+        $request = ConvertTo-Json -InputObject @{ to = @(); subject = $key; body = $key; $key = $true } -Compress
+        $escapedPath = $script:cliPath.Replace("'", "''")
+        $command = "function New-Object { throw 'COM access is forbidden in tests.' }; & '$escapedPath' send; exit `$LASTEXITCODE"
+        $encodedCommand = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command))
         $info = [System.Diagnostics.ProcessStartInfo]::new()
         $info.FileName = (& mise which pwsh).Trim()
         $info.UseShellExecute = $false
@@ -282,7 +289,7 @@ Describe 'Outlook CLI' {
         $info.StandardInputEncoding = [System.Text.UTF8Encoding]::new($false)
         $info.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
         $info.StandardErrorEncoding = [System.Text.UTF8Encoding]::new($false)
-        foreach ($argument in @('-NoProfile', '-File', $script:cliPath, 'send')) {
+        foreach ($argument in @('-NoProfile', '-EncodedCommand', $encodedCommand)) {
             [void]$info.ArgumentList.Add($argument)
         }
         $process = [System.Diagnostics.Process]::new()
