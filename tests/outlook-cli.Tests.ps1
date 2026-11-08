@@ -124,8 +124,14 @@ BeforeAll {
         $inputReader = [System.IO.StringReader]::new($InputJson)
         $errorWriter = [System.IO.StringWriter]::new()
         $parameters = @{ Command = $CliArguments[0] }
-        for ($index = 1; $index -lt $CliArguments.Count; $index += 2) {
-            $parameters[$CliArguments[$index].TrimStart('-')] = $CliArguments[$index + 1]
+        for ($index = 1; $index -lt $CliArguments.Count; $index++) {
+            $name = $CliArguments[$index].TrimStart('-')
+            if ($name -eq 'IncludeBody') {
+                $parameters[$name] = $true
+            } else {
+                $index++
+                $parameters[$name] = $CliArguments[$index]
+            }
         }
         try {
             [Console]::SetIn($inputReader)
@@ -188,6 +194,50 @@ Describe 'Outlook CLI' {
         $script:outlook.Namespace.Inbox.Items.SortField | Should -Be '[ReceivedTime]'
         $script:outlook.Namespace.Inbox.Items.Descending | Should -BeTrue
         $first.UnRead | Should -BeTrue
+    }
+
+    It 'lists all mail in a half-open date range with bodies without changing read state' {
+        $values = [System.Collections.Generic.List[object]]::new()
+        $future = Get-FakeMail -Id 'future'
+        $future.ReceivedTime = [datetime]'2026-11-01T12:00:00'
+        $values.Add($future)
+        for ($index = 0; $index -lt 105; $index++) {
+            $mail = Get-FakeMail -Id "mail-$index"
+            $mail.ReceivedTime = [datetime]'2026-11-01T10:30:00'
+            $values.Add($mail)
+        }
+        $boundary = Get-FakeMail -Id 'boundary'
+        $boundary.ReceivedTime = [datetime]'2026-11-01T00:00:00'
+        $values.Add($boundary)
+        $earlier = Get-FakeMail -Id 'earlier'
+        $earlier.ReceivedTime = [datetime]'2026-10-31T23:59:59'
+        $values.Add($earlier)
+        $script:outlook.Namespace.Inbox.Items = Get-FakeItemCollection -Values $values.ToArray()
+
+        $result = Invoke-FakeCli -CliArguments @('list', '-Since', '2026-11-01T00:00:00+09:00', '-Before', '2026-11-01T12:00:00+09:00', '-IncludeBody')
+        $result.ExitCode | Should -Be 0 -Because $result.Error
+        $items = ConvertFrom-Json -InputObject $result.Output -AsHashtable -NoEnumerate
+        $items.Count | Should -Be 106
+        $items[0]['entry-id'] | Should -Be 'mail-0'
+        $items[0]['body'] | Should -Be 'Example body'
+        $items[0]['sender-address'] | Should -Be 'sender@example.com'
+        $items[-1]['entry-id'] | Should -Be 'boundary'
+        $values[1].UnRead | Should -BeTrue
+    }
+
+    It 'respects an explicit limit when a date range is provided' {
+        $script:outlook.Namespace.Inbox.Items = Get-FakeItemCollection -Values @((Get-FakeMail -Id 'first'), (Get-FakeMail -Id 'second'))
+        $result = Invoke-FakeCli -CliArguments @('list', '-Since', '2026-11-01T00:00:00+09:00', '-Limit', '1')
+        $result.ExitCode | Should -Be 0 -Because $result.Error
+        $items = ConvertFrom-Json -InputObject $result.Output -AsHashtable -NoEnumerate
+        $items.Count | Should -Be 1
+    }
+
+    It 'rejects an invalid date range before opening Outlook' {
+        $result = Invoke-FakeCli -CliArguments @('list', '-Since', '2026-11-01T12:00:00+09:00', '-Before', '2026-11-01T12:00:00+09:00')
+        $result.ExitCode | Should -Be 1
+        $result.Error | Should -Match 'Since must be earlier'
+        Should -Invoke New-Object -Times 0 -Exactly
     }
 
     It 'returns an empty array when the inbox has no mail' {

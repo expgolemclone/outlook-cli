@@ -7,6 +7,12 @@ param(
     [ValidateRange(1, 100)]
     [int]$Limit = 20,
 
+    [datetimeoffset]$Since,
+
+    [datetimeoffset]$Before,
+
+    [switch]$IncludeBody,
+
     [string]$EntryId,
 
     [string]$StoreId
@@ -29,6 +35,16 @@ function Convert-MailSummary {
         'received-at'    = [DateTimeOffset]::new([datetime]$Item.ReceivedTime).ToString('o')
         'unread'         = [bool]$Item.UnRead
     }
+}
+
+function Add-MailDetails {
+    param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)]$Summary)
+
+    $Summary['sender-address'] = [string]$Item.SenderEmailAddress
+    $Summary['to'] = [string]$Item.To
+    $Summary['cc'] = [string]$Item.CC
+    $Summary['body'] = [string]$Item.Body
+    return $Summary
 }
 
 function Read-SendInput {
@@ -70,7 +86,7 @@ try {
     $name = $Command.ToLowerInvariant()
     $allowed = switch ($name) {
         'help' { @('Command') }
-        'list' { @('Command', 'Limit') }
+        'list' { @('Command', 'Limit', 'Since', 'Before', 'IncludeBody') }
         'get' { @('Command', 'EntryId', 'StoreId') }
         'send' { @('Command') }
     }
@@ -82,11 +98,14 @@ try {
 
     if ($name -eq 'help') {
         $response = [ordered]@{
-            list = 'list [-Limit 1..100]: list recent mail in the default inbox'
+            list = 'list [-Since datetime] [-Before datetime] [-IncludeBody] [-Limit 1..100]: list mail in the default inbox; a date range without Limit is not capped' 
             get  = 'get -EntryId <id> -StoreId <id>: read a mail item'
             send = 'send: read JSON from stdin with to (array), subject and body; send via the default account'
         }
     } else {
+        if ($name -eq 'list' -and $PSBoundParameters.ContainsKey('Since') -and $PSBoundParameters.ContainsKey('Before') -and $Since -ge $Before) {
+            throw 'Since must be earlier than Before.'
+        }
         if ($name -eq 'get' -and ([string]::IsNullOrWhiteSpace($EntryId) -or [string]::IsNullOrWhiteSpace($StoreId))) {
             throw 'Both -EntryId and -StoreId are required.'
         }
@@ -103,14 +122,19 @@ try {
                 $items = $folder.Items
                 [void]$items.Sort('[ReceivedTime]', $true)
                 $messages = [System.Collections.Generic.List[object]]::new()
+                $maximum = if ($PSBoundParameters.ContainsKey('Since') -and -not $PSBoundParameters.ContainsKey('Limit')) { [int]::MaxValue } else { $Limit }
                 $item = $items.GetFirst()
-                while ($null -ne $item -and $messages.Count -lt $Limit) {
+                while ($null -ne $item -and $messages.Count -lt $maximum) {
                     if ([int]$item.Class -eq 43) {
-                        $messages.Add((Convert-MailSummary -Item $item))
+                        $received = [DateTimeOffset]::new([datetime]$item.ReceivedTime)
+                        if ($PSBoundParameters.ContainsKey('Since') -and $received -lt $Since) { break }
+                        if (-not $PSBoundParameters.ContainsKey('Before') -or $received -lt $Before) {
+                            $summary = Convert-MailSummary -Item $item
+                            if ($IncludeBody) { $summary = Add-MailDetails -Item $item -Summary $summary }
+                            $messages.Add($summary)
+                        }
                     }
-                    if ($messages.Count -lt $Limit) {
-                        $item = $items.GetNext()
-                    }
+                    if ($messages.Count -lt $maximum) { $item = $items.GetNext() }
                 }
                 $response = $messages.ToArray()
             }
@@ -119,11 +143,7 @@ try {
                 if ($null -eq $item -or [int]$item.Class -ne 43) {
                     throw 'The requested item is not a mail message.'
                 }
-                $response = Convert-MailSummary -Item $item
-                $response['sender-address'] = [string]$item.SenderEmailAddress
-                $response['to'] = [string]$item.To
-                $response['cc'] = [string]$item.CC
-                $response['body'] = [string]$item.Body
+                $response = Add-MailDetails -Item $item -Summary (Convert-MailSummary -Item $item)
             }
             'send' {
                 $item = $outlook.CreateItem(0)
