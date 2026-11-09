@@ -196,7 +196,7 @@ Describe 'Outlook CLI' {
         $first.UnRead | Should -BeTrue
     }
 
-    It 'lists all mail in a half-open date range with bodies without changing read state' {
+    It '日時範囲の全メールと本文を取得し未読状態を変更しない' {
         $values = [System.Collections.Generic.List[object]]::new()
         $future = Get-FakeMail -Id 'future'
         $future.ReceivedTime = [datetime]'2026-11-01T12:00:00'
@@ -225,7 +225,7 @@ Describe 'Outlook CLI' {
         $values[1].UnRead | Should -BeTrue
     }
 
-    It 'respects an explicit limit when a date range is provided' {
+    It '日時範囲と件数上限を同時に指定できる' {
         $script:outlook.Namespace.Inbox.Items = Get-FakeItemCollection -Values @((Get-FakeMail -Id 'first'), (Get-FakeMail -Id 'second'))
         $result = Invoke-FakeCli -CliArguments @('list', '-Since', '2026-11-01T00:00:00+09:00', '-Limit', '1')
         $result.ExitCode | Should -Be 0 -Because $result.Error
@@ -233,10 +233,10 @@ Describe 'Outlook CLI' {
         $items.Count | Should -Be 1
     }
 
-    It 'rejects an invalid date range before opening Outlook' {
+    It '不正な日時範囲を Outlook の起動前に拒否する' {
         $result = Invoke-FakeCli -CliArguments @('list', '-Since', '2026-11-01T12:00:00+09:00', '-Before', '2026-11-01T12:00:00+09:00')
         $result.ExitCode | Should -Be 1
-        $result.Error | Should -Match 'Since must be earlier'
+        $result.Error | Should -Match 'Since は Before より前'
         Should -Invoke New-Object -Times 0 -Exactly
     }
 

@@ -98,13 +98,13 @@ try {
 
     if ($name -eq 'help') {
         $response = [ordered]@{
-            list = 'list [-Since datetime] [-Before datetime] [-IncludeBody] [-Limit 1..100]: list mail in the default inbox; a date range without Limit is not capped' 
+            list = 'list [-Since datetime] [-Before datetime] [-IncludeBody] [-Limit 1..100]: 受信トレイのメールを取得. Since 指定時は Limit を省略すると件数上限なし.'
             get  = 'get -EntryId <id> -StoreId <id>: read a mail item'
             send = 'send: read JSON from stdin with to (array), subject and body; send via the default account'
         }
     } else {
         if ($name -eq 'list' -and $PSBoundParameters.ContainsKey('Since') -and $PSBoundParameters.ContainsKey('Before') -and $Since -ge $Before) {
-            throw 'Since must be earlier than Before.'
+            throw 'Since は Before より前にしてください.'
         }
         if ($name -eq 'get' -and ([string]::IsNullOrWhiteSpace($EntryId) -or [string]::IsNullOrWhiteSpace($StoreId))) {
             throw 'Both -EntryId and -StoreId are required.'
