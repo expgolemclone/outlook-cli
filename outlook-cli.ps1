@@ -40,7 +40,14 @@ function Convert-MailSummary {
 function Add-MailDetails {
     param([Parameter(Mandatory)]$Item, [Parameter(Mandatory)]$Summary)
 
-    $Summary['sender-address'] = [string]$Item.SenderEmailAddress
+    $address = if ($Item.SenderEmailType -eq 'EX') {
+        $sender = $Item.Sender
+        $exchangeUser = if ($null -ne $sender) { $sender.GetExchangeUser() }
+        if ($null -ne $exchangeUser) { [string]$exchangeUser.PrimarySmtpAddress } else { '' }
+    } else {
+        [string]$Item.SenderEmailAddress
+    }
+    $Summary['sender-address'] = $address
     $Summary['to'] = [string]$Item.To
     $Summary['cc'] = [string]$Item.CC
     $Summary['body'] = [string]$Item.Body

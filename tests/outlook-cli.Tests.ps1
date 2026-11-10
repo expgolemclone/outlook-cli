@@ -28,7 +28,9 @@ BeforeAll {
             Parent = [pscustomobject]@{ StoreID = $Store }
             Subject = 'Example subject'
             SenderName = 'Example sender'
+            SenderEmailType = 'SMTP'
             SenderEmailAddress = 'sender@example.com'
+            Sender = $null
             ReceivedTime = [datetime]'2026-11-01T10:30:00'
             UnRead = $true
             To = 'recipient@example.com'
@@ -223,6 +225,33 @@ Describe 'Outlook CLI' {
         $items[0]['sender-address'] | Should -Be 'sender@example.com'
         $items[-1]['entry-id'] | Should -Be 'boundary'
         $values[1].UnRead | Should -BeTrue
+    }
+
+    It 'Exchange送信者のSMTPアドレスを取得する' {
+        $mail = Get-FakeMail
+        $mail.SenderEmailType = 'EX'
+        $mail.SenderEmailAddress = '/o=Exchange/cn=sender'
+        $mail.Sender = [pscustomobject]@{ Smtp = 'sender@example.com' }
+        Add-Member -InputObject $mail.Sender -MemberType ScriptMethod -Name GetExchangeUser -Value {
+            [pscustomobject]@{ PrimarySmtpAddress = $this.Smtp }
+        }
+        $script:outlook.Namespace.Inbox.Items = Get-FakeItemCollection -Values @($mail)
+        $result = Invoke-FakeCli -CliArguments @('list', '-IncludeBody')
+        $result.ExitCode | Should -Be 0 -Because $result.Error
+        $items = ConvertFrom-Json -InputObject $result.Output -AsHashtable -NoEnumerate
+        $items[0]['sender-address'] | Should -Be 'sender@example.com'
+    }
+
+    It 'Exchange送信者を解決できない場合はアドレスを空にする' {
+        $mail = $script:outlook.Namespace.ReadItem
+        $mail.SenderEmailType = 'EX'
+        $mail.SenderEmailAddress = '/o=Exchange/cn=unknown'
+        $mail.Sender = [pscustomobject]@{}
+        Add-Member -InputObject $mail.Sender -MemberType ScriptMethod -Name GetExchangeUser -Value { $null }
+        $result = Invoke-FakeCli -CliArguments @('get', '-EntryId', 'item-1', '-StoreId', 'store-1')
+        $result.ExitCode | Should -Be 0 -Because $result.Error
+        $message = ConvertFrom-Json -InputObject $result.Output -AsHashtable
+        $message['sender-address'] | Should -Be ''
     }
 
     It '日時範囲と件数上限を同時に指定できる' {
